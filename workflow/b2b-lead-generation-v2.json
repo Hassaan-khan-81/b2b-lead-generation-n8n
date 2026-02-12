@@ -1,0 +1,459 @@
+{
+  "name": "B2B Lead Generation System v2",
+  "nodes": [
+    {
+      "id": "form-trigger",
+      "name": "Lead Search Form",
+      "parameters": {
+        "formDescription": "<p>Configure your lead search parameters to find potential B2B customers.</p>",
+        "formFields": {
+          "values": [
+            {"fieldLabel": "Industry/Niche", "placeholder": "e.g., marketing agency, web design, dental clinic", "requiredField": true},
+            {"fieldLabel": "Location", "placeholder": "e.g., New York, London, Sydney", "requiredField": true},
+            {"fieldLabel": "Additional Keywords", "placeholder": "Optional: specific keywords"},
+            {"fieldLabel": "Maximum Leads", "fieldOptions": {"values": [{"option": "25"}, {"option": "50"}, {"option": "100"}, {"option": "200"}]}, "fieldType": "dropdown", "requiredField": true},
+            {"fieldLabel": "Your Email", "fieldType": "email", "placeholder": "your@email.com", "requiredField": true}
+          ]
+        },
+        "formTitle": "B2B Lead Generation System",
+        "options": {"buttonLabel": "Start Lead Generation"},
+        "responseMode": "lastNode"
+      },
+      "position": [0, -461],
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "set-variables",
+      "name": "Set Search Variables",
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {"id": "searchQuery", "name": "searchQuery", "type": "string", "value": "={{ $json['Industry/Niche'] }} {{ $json['Location'] }}"},
+            {"id": "location", "name": "location", "type": "string", "value": "={{ $json['Location'] }}"},
+            {"id": "industry", "name": "industry", "type": "string", "value": "={{ $json['Industry/Niche'] }}"},
+            {"id": "maxLeads", "name": "maxLeads", "type": "number", "value": "={{ parseInt($json['Maximum Leads']) }}"},
+            {"id": "alertEmail", "name": "alertEmail", "type": "string", "value": "={{ $json['Your Email'] }}"}
+          ]
+        },
+        "options": {}
+      },
+      "position": [224, -461],
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4
+    },
+    {
+      "id": "apify-maps-start",
+      "name": "Start Google Maps Scraper",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={\n  \"searchStringsArray\": [\"{{ $json.searchQuery }}\"],\n  \"locationQuery\": \"{{ $json.location }}\",\n  \"maxCrawledPlacesPerSearch\": {{ Math.ceil($json.maxLeads / 2) }},\n  \"language\": \"en\",\n  \"deeperCityScrape\": false,\n  \"scrapeEmails\": true,\n  \"scrapeContacts\": true,\n  \"scrapeImages\": false,\n  \"skipClosedPlaces\": true\n}",
+        "method": "POST",
+        "options": {"timeout": 300000},
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.apify.com/v2/acts/compass~crawler-google-places/runs"
+      },
+      "position": [448, -557],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "wait-maps",
+      "name": "Wait for Maps",
+      "parameters": {"amount": 60},
+      "position": [672, -557],
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "get-maps-results",
+      "name": "Get Maps Results",
+      "continueOnFail": true,
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {},
+        "url": "=https://api.apify.com/v2/actor-runs/{{ $('Start Google Maps Scraper').item.json.data.id }}/dataset/items"
+      },
+      "position": [896, -557],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "apify-search-start",
+      "name": "Start Google Search Scraper",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={\n  \"queries\": \"{{ $json.industry }} companies in {{ $json.location }}\",\n  \"maxPagesPerQuery\": 3,\n  \"resultsPerPage\": {{ Math.ceil($json.maxLeads / 2) }},\n  \"languageCode\": \"en\",\n  \"mobileResults\": false\n}",
+        "method": "POST",
+        "options": {"timeout": 300000},
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.apify.com/v2/acts/apify~google-search-scraper/runs"
+      },
+      "position": [448, -365],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "wait-search",
+      "name": "Wait for Search",
+      "parameters": {"amount": 45},
+      "position": [672, -365],
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "get-search-results",
+      "name": "Get Search Results",
+      "continueOnFail": true,
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {},
+        "url": "=https://api.apify.com/v2/actor-runs/{{ $('Start Google Search Scraper').item.json.data.id }}/dataset/items"
+      },
+      "position": [896, -365],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "merge-results",
+      "name": "Merge All Results",
+      "parameters": {},
+      "position": [1120, -461],
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3
+    },
+    {
+      "id": "normalize-data",
+      "name": "Normalize Lead Data",
+      "parameters": {
+        "jsCode": "const normalizedLeads = [];\n\nfunction extractDomain(url) {\n  if (!url) return '';\n  try {\n    const urlObj = new URL(url.startsWith('http') ? url : 'https://' + url);\n    return urlObj.hostname.replace('www.', '');\n  } catch (e) {\n    return url.replace(/^(https?:\\/\\/)?(www\\.)?/, '').split('/')[0];\n  }\n}\n\nfor (const item of $input.all()) {\n  const data = item.json;\n  if (!data || Object.keys(data).length === 0) continue;\n  \n  if (data.title || data.name || data.businessName) {\n    const website = data.website || data.url || data.link || '';\n    let email = '';\n    if (data.email) {\n      email = Array.isArray(data.email) ? data.email[0] : data.email;\n    } else if (data.emails && Array.isArray(data.emails) && data.emails.length > 0) {\n      email = data.emails[0];\n    }\n    let phone = '';\n    if (data.phone) { phone = data.phone; }\n    else if (data.phoneNumber) { phone = data.phoneNumber; }\n    else if (data.phoneNumbers && Array.isArray(data.phoneNumbers) && data.phoneNumbers.length > 0) { phone = data.phoneNumbers[0]; }\n    \n    normalizedLeads.push({\n      json: {\n        companyName: data.title || data.name || data.businessName || '',\n        website: website, phone: phone,\n        address: data.address || data.fullAddress || data.street || '',\n        email: email, rating: data.rating || data.totalScore || null,\n        reviewCount: data.reviews || data.reviewsCount || 0,\n        category: data.category || data.categoryName || '',\n        source: 'google_maps', domain: extractDomain(website)\n      }\n    });\n  }\n  \n  if (data.organicResults && Array.isArray(data.organicResults)) {\n    for (const result of data.organicResults) {\n      const website = result.url || result.link || '';\n      if (website) {\n        normalizedLeads.push({\n          json: {\n            companyName: result.title || '', website: website,\n            phone: '', address: '', email: '', rating: null,\n            reviewCount: 0, category: '', source: 'google_search',\n            domain: extractDomain(website), description: result.description || ''\n          }\n        });\n      }\n    }\n  }\n}\n\nconst validLeads = normalizedLeads.filter(lead => lead.json.domain && lead.json.domain.length > 0);\nif (validLeads.length === 0) {\n  return [{ json: { error: 'No valid leads found', count: 0 } }];\n}\nreturn validLeads;"
+      },
+      "position": [1344, -461],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "remove-duplicates",
+      "name": "Remove Duplicates",
+      "parameters": {"compare": "selectedFields", "fieldsToCompare": "domain", "options": {}},
+      "position": [1568, -461],
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2
+    },
+    {
+      "id": "split-batches",
+      "name": "Process in Batches",
+      "parameters": {"batchSize": 15, "options": {}},
+      "position": [1792, -464],
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3
+    },
+    {
+      "id": "31348079-092a-4843-b346-2fbc8ab7a436",
+      "name": "Code in JavaScript",
+      "parameters": {
+        "jsCode": "const leads = $input.all();\nconst urls = [];\nfor (const lead of leads) {\n  let website = lead.json.website;\n  if (website) {\n    if (!website.startsWith('http')) { website = 'https://' + website; }\n    urls.push({ url: website });\n  }\n}\nreturn [{ json: { startUrls: urls, leadCount: leads.length } }];"
+      },
+      "position": [2016, -749],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "0b64176f-59e3-468e-ada2-42bad90e4fa1",
+      "name": "Start Contact Scraper",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({\n    startUrls: $json.startUrls,\n    maxCrawlingDepth: 0,\n    maxPagesPerCrawl: 50,\n    maxRequestsPerCrawl: 50,\n    maxConcurrency: 5,\n    requestTimeoutSecs: 30,\n    proxyConfiguration: { \"useApifyProxy\": true },\n    pageFunction: \"async function pageFunction(context) { const { $ } = context; const data = { url: context.request.url, title: $('title').first().text(), linkedIns: [], facebooks: [], twitters: [], instagrams: [], emails: [], phones: [] }; $('a[href]').each((i, el) => { const href = $(el).attr('href'); if (!href) return; const lower = href.toLowerCase(); if ((lower.includes('linkedin.com/company') || lower.includes('linkedin.com/in')) && !lower.includes('/share')) data.linkedIns.push(href); else if (lower.includes('facebook.com') && !lower.includes('/sharer') && !lower.includes('facebook.com/tr')) data.facebooks.push(href); else if ((lower.includes('twitter.com') || lower.includes('x.com')) && !lower.includes('/intent')) data.twitters.push(href); else if (lower.includes('instagram.com')) data.instagrams.push(href); else if (lower.startsWith('mailto:')) data.emails.push(href.replace('mailto:', '').split('?')[0]); else if (lower.startsWith('tel:')) data.phones.push(href.replace('tel:', '')); }); data.linkedIns = [...new Set(data.linkedIns)]; data.facebooks = [...new Set(data.facebooks)]; data.twitters = [...new Set(data.twitters)]; data.instagrams = [...new Set(data.instagrams)]; data.emails = [...new Set(data.emails)]; data.phones = [...new Set(data.phones)]; return data; }\"\n}) }}",
+        "method": "POST",
+        "options": {"timeout": 120000},
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.apify.com/v2/acts/apify~cheerio-scraper/runs"
+      },
+      "position": [2240, -749],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "7f71ab56-2373-48e2-91a8-197a55889754",
+      "name": "No Operation, do nothing",
+      "parameters": {},
+      "position": [2464, -749],
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1
+    },
+    {
+      "id": "check-apify-status",
+      "name": "Check Apify Status",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {},
+        "url": "=https://api.apify.com/v2/actor-runs/{{ $('Start Contact Scraper').item.json.data.id }}"
+      },
+      "position": [2688, -821],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "99940572-7850-4519-b200-3eff30d9fca1",
+      "name": "If",
+      "parameters": {
+        "conditions": {
+          "combinator": "or",
+          "conditions": [
+            {"id": "done", "leftValue": "={{ $json.data.status }}", "operator": {"name": "filter.operator.equals", "operation": "equals", "type": "string"}, "rightValue": "SUCCEEDED"},
+            {"id": "fail", "leftValue": "={{ $json.data.status }}", "operator": {"name": "filter.operator.equals", "operation": "equals", "type": "string"}, "rightValue": "FAILED"}
+          ],
+          "options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 3}
+        },
+        "options": {}
+      },
+      "position": [2912, -821],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3
+    },
+    {
+      "id": "wait-10s",
+      "name": "Wait 10s",
+      "parameters": {"amount": 10},
+      "position": [3136, -773],
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "859c1cdf-27dd-411f-9080-5473e7c1b89a",
+      "name": "Get Contact Results",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {},
+        "url": "=https://api.apify.com/v2/actor-runs/{{ $('Start Contact Scraper').item.json.data.id }}/dataset/items"
+      },
+      "position": [3120, -496],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "71cd40cb-20e4-4c56-a3d2-5e225829fdf2",
+      "name": "Merge Scraped Contacts",
+      "parameters": {
+        "jsCode": "const scrapedContacts = $input.all();\nlet originalLeads;\ntry { originalLeads = $('Remove Duplicates').all(); } catch (e) { originalLeads = []; }\n\nfunction extractDomain(url) {\n  if (!url) return '';\n  try { const urlObj = new URL(url.startsWith('http') ? url : 'https://' + url); return urlObj.hostname.replace(/^www\\./, ''); }\n  catch (e) { return url.replace(/^(https?:\\/\\/)?(www\\.)?/, '').split('/')[0]; }\n}\n\nconst contactsByDomain = {};\nfor (const contact of scrapedContacts) {\n  const data = contact.json;\n  if (!data || data['#error'] === true) continue;\n  let domain = '';\n  if (data.url) { domain = extractDomain(data.url); }\n  else if (data.originalStartUrl) { domain = extractDomain(data.originalStartUrl); }\n  if (domain) {\n    if (!contactsByDomain[domain]) { contactsByDomain[domain] = { emails: [], phones: [], linkedIn: '', twitter: '', facebook: '', instagram: '' }; }\n    if (data.emails && Array.isArray(data.emails)) {\n      for (const email of data.emails) {\n        if (email) { const cleaned = email.replace(/^mailto:/i, '').trim(); if (cleaned) contactsByDomain[domain].emails.push(cleaned); }\n      }\n    }\n    if (data.phones && Array.isArray(data.phones)) { contactsByDomain[domain].phones.push(...data.phones.filter(p => p)); }\n    if (data.linkedIns && data.linkedIns.length > 0 && !contactsByDomain[domain].linkedIn) { contactsByDomain[domain].linkedIn = data.linkedIns[0]; }\n    if (data.twitters && data.twitters.length > 0 && !contactsByDomain[domain].twitter) {\n      const realTwitter = data.twitters.find(t => t.toLowerCase().includes('twitter.com') || t.toLowerCase().includes('x.com'));\n      if (realTwitter) contactsByDomain[domain].twitter = realTwitter;\n    }\n    if (data.facebooks && data.facebooks.length > 0 && !contactsByDomain[domain].facebook) { contactsByDomain[domain].facebook = data.facebooks[0]; }\n    if (data.instagrams && data.instagrams.length > 0 && !contactsByDomain[domain].instagram) { contactsByDomain[domain].instagram = data.instagrams[0]; }\n  }\n}\n\nconst results = [];\nfor (const lead of originalLeads) {\n  const domain = lead.json.domain || extractDomain(lead.json.website);\n  const scraped = contactsByDomain[domain] || { emails: [], phones: [] };\n  const allEmails = [...new Set(scraped.emails)];\n  const validEmails = allEmails.filter(email => {\n    if (!email) return false;\n    const local = email.split('@')[0].toLowerCase();\n    return !['noreply', 'no-reply', 'donotreply', 'do-not-reply', 'mailer-daemon', 'postmaster'].includes(local);\n  });\n  const googlePhone = lead.json.phone || '';\n  const scrapedPhones = scraped.phones || [];\n  const finalPrimaryPhone = googlePhone ? googlePhone : (scrapedPhones.length > 0 ? scrapedPhones[0] : '');\n  const combinedPhones = [googlePhone, ...scrapedPhones];\n  const uniquePhones = [...new Set(combinedPhones)].filter(p => p && p.trim() !== '');\n  let completeness = 0;\n  if (lead.json.companyName) completeness += 15;\n  if (lead.json.website) completeness += 15;\n  if (validEmails.length > 0) completeness += 20;\n  if (finalPrimaryPhone) completeness += 15;\n  if (lead.json.address) completeness += 10;\n  if (lead.json.rating) completeness += 5;\n  if (scraped.linkedIn) completeness += 10;\n  if (scraped.facebook || scraped.instagram) completeness += 10;\n  results.push({\n    json: {\n      companyName: lead.json.companyName, website: lead.json.website, domain: domain,\n      source: lead.json.source, category: lead.json.category, address: lead.json.address,\n      rating: lead.json.rating, reviewCount: lead.json.reviewCount,\n      primaryEmail: validEmails[0] || lead.json.email || '', allEmails: validEmails.join(', '),\n      primaryPhone: finalPrimaryPhone, otherPhones: uniquePhones.join(', '),\n      linkedInUrl: scraped.linkedIn || '', twitterUrl: scraped.twitter || '',\n      facebookUrl: scraped.facebook || '', instagramUrl: scraped.instagram || '',\n      dataCompleteness: completeness\n    }\n  });\n}\nreturn results.length > 0 ? results : [{ json: { error: 'No leads to process', companyName: 'N/A', website: '', primaryEmail: '', primaryPhone: '', linkedInUrl: '', twitterUrl: '', facebookUrl: '', instagramUrl: '', dataCompleteness: 0 } }];"
+      },
+      "position": [3312, -480],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "ai-agent",
+      "name": "AI Lead Scoring",
+      "parameters": {
+        "options": {"systemMessage": "You are a B2B lead scoring expert. Respond with ONLY valid JSON - no markdown, no code blocks."},
+        "promptType": "define",
+        "text": "=Analyze this B2B lead and provide a quality score.\n\nLEAD DATA:\n- Company: {{ $json.companyName }}\n- Website: {{ $json.website }}\n- Email: {{ $json.primaryEmail }}\n- Phone: {{ $json.primaryPhone }}\n- Address: {{ $json.address }}\n- Rating: {{ $json.rating || 'N/A' }}\n- Reviews: {{ $json.reviewCount || 0 }}\n- Category: {{ $json.category || 'N/A' }}\n- Data Completeness: {{ $json.dataCompleteness }}%\n\nScore 0-100 based on:\n1. DATA QUALITY (30%): email, phone, address completeness\n2. BUSINESS SIGNALS (40%): rating 4+, reviews, presence\n3. INTENT SIGNALS (30%): active website, professional domain\n\nPRIORITY:\n- HOT (70-100): Complete contact + strong signals\n- WARM (40-69): Partial contact OR moderate signals\n- COLD (0-39): Missing data OR weak signals\n\nRespond with ONLY valid JSON:\n{\"score\": <0-100>, \"priority\": \"<HOT|WARM|COLD>\", \"reasoning\": \"<brief>\", \"intentSignal\": \"<why good lead>\"}"
+      },
+      "position": [3584, -544],
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI GPT-4o",
+      "parameters": {
+        "model": {"__rl": true, "mode": "list", "value": "gpt-4o"},
+        "options": {"maxTokens": 500, "temperature": 0.3}
+      },
+      "position": [3656, -357],
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2
+    },
+    {
+      "id": "parse-ai",
+      "name": "Parse AI Response",
+      "parameters": {
+        "jsCode": "const results = [];\nfor (const item of $input.all()) {\n  const lead = item.json;\n  let aiOutput = lead.output || lead.text || '';\n  let score = 50; let priority = 'WARM'; let reasoning = 'Default score'; let intentSignal = '';\n  try {\n    if (typeof aiOutput === 'string') {\n      aiOutput = aiOutput.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n      const jsonMatch = aiOutput.match(/\\{[\\s\\S]*\\}/);\n      if (jsonMatch) {\n        const parsed = JSON.parse(jsonMatch[0]);\n        score = parsed.score || 50; priority = parsed.priority || 'WARM';\n        reasoning = parsed.reasoning || 'AI analysis'; intentSignal = parsed.intentSignal || '';\n      }\n    } else if (typeof aiOutput === 'object') {\n      score = aiOutput.score || 50; priority = aiOutput.priority || 'WARM';\n      reasoning = aiOutput.reasoning || 'AI analysis'; intentSignal = aiOutput.intentSignal || '';\n    }\n  } catch (e) {\n    score = Math.min((lead.dataCompleteness || 0) + 10, 100);\n    priority = score >= 70 ? 'HOT' : score >= 40 ? 'WARM' : 'COLD';\n    reasoning = 'Score based on data completeness';\n  }\n  if (score >= 70) priority = 'HOT'; else if (score >= 40) priority = 'WARM'; else priority = 'COLD';\n  results.push({ json: { ...lead, score, priority, reasoning, intentSignal } });\n}\nreturn results;"
+      },
+      "position": [3936, -581],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "set-final",
+      "name": "Set Final Fields",
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {"id": "leadId", "name": "leadId", "type": "string", "value": "=LEAD-{{ $now.toFormat('yyyyMMdd') }}-{{ String($runIndex + 1).padStart(4, '0') }}"},
+            {"id": "dateFound", "name": "dateFound", "type": "string", "value": "={{ $now.toFormat('yyyy-MM-dd') }}"},
+            {"id": "source", "name": "source", "type": "string", "value": "={{ $json.source }}"},
+            {"id": "priority", "name": "priority", "type": "string", "value": "={{ $json.priority }}"},
+            {"id": "score", "name": "score", "type": "number", "value": "={{ $json.score }}"},
+            {"id": "companyName", "name": "companyName", "type": "string", "value": "={{ $json.companyName }}"},
+            {"id": "website", "name": "website", "type": "string", "value": "={{ $json.website }}"},
+            {"id": "primaryEmail", "name": "primaryEmail", "type": "string", "value": "={{ $json.primaryEmail }}"},
+            {"id": "allEmails", "name": "allEmails", "type": "string", "value": "={{ $json.allEmails }}"},
+            {"id": "primaryPhone", "name": "primaryPhone", "type": "string", "value": "={{ $json.primaryPhone }}"},
+            {"id": "otherPhones", "name": "otherPhones", "type": "string", "value": "={{ $json.otherPhones }}"},
+            {"id": "address", "name": "address", "type": "string", "value": "={{ $json.address }}"},
+            {"id": "rating", "name": "rating", "type": "string", "value": "={{ $json.rating || '' }}"},
+            {"id": "reviewCount", "name": "reviewCount", "type": "number", "value": "={{ $json.reviewCount || 0 }}"},
+            {"id": "category", "name": "category", "type": "string", "value": "={{ $json.category }}"},
+            {"id": "linkedInUrl", "name": "linkedInUrl", "type": "string", "value": "={{ $json.linkedInUrl }}"},
+            {"id": "twitterUrl", "name": "twitterUrl", "type": "string", "value": "={{ $json.twitterUrl }}"},
+            {"id": "facebookUrl", "name": "facebookUrl", "type": "string", "value": "={{ $json.facebookUrl }}"},
+            {"id": "instagramUrl", "name": "instagramUrl", "type": "string", "value": "={{ $json.instagramUrl }}"},
+            {"id": "intentSignal", "name": "intentSignal", "type": "string", "value": "={{ $json.intentSignal }}"},
+            {"id": "aiReasoning", "name": "aiReasoning", "type": "string", "value": "={{ $json.reasoning }}"},
+            {"id": "dataCompleteness", "name": "dataCompleteness", "type": "number", "value": "={{ $json.dataCompleteness }}"}
+          ]
+        },
+        "options": {}
+      },
+      "position": [4160, -581],
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4
+    },
+    {
+      "id": "google-sheets",
+      "name": "Save to Google Sheets",
+      "parameters": {
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Lead ID": "={{ $json.leadId }}", "Date Found": "={{ $json.dateFound }}",
+            "Source": "={{ $json.source }}", "Priority": "={{ $json.priority }}",
+            "Score": "={{ $json.score }}", "Company Name": "={{ $json.companyName }}",
+            "Website": "={{ $json.website }}", "Email": "={{ $json.primaryEmail }}",
+            "All Emails": "={{ $json.allEmails }}", "Phone": "={{ $json.primaryPhone }}",
+            "Other Phones": "={{ $json.otherPhones }}", "Address": "={{ $json.address }}",
+            "Rating": "={{ $json.rating }}", "Reviews": "={{ $json.reviewCount }}",
+            "Category": "={{ $json.category }}", "LinkedIn": "={{ $json.linkedInUrl }}",
+            "Twitter": "={{ $json.twitterUrl }}", "Facebook": "={{ $json.facebookUrl }}",
+            "Instagram": "={{ $json.instagramUrl }}", "Intent Signal": "={{ $json.intentSignal }}",
+            "AI Reasoning": "={{ $json.aiReasoning }}", "Data Completeness %": "={{ $json.dataCompleteness }}"
+          }
+        },
+        "operation": "append",
+        "options": {}
+      },
+      "position": [4580, -581],
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "_comment": "You must configure your own Google Sheet document ID and sheet name here"
+    },
+    {
+      "id": "loop-back",
+      "name": "Loop Back",
+      "parameters": {},
+      "position": [4384, -389],
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1
+    },
+    {
+      "id": "filter-hot",
+      "name": "Filter HOT Leads",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [{"id": "hot", "leftValue": "={{ $json.priority }}", "operator": {"operation": "equals", "type": "string"}, "rightValue": "HOT"}],
+          "options": {"caseSensitive": false, "leftValue": "", "typeValidation": "loose"}
+        },
+        "options": {}
+      },
+      "position": [4804, -533],
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "aggregate",
+      "name": "Aggregate All Leads",
+      "parameters": {"aggregate": "aggregateAllItemData", "destinationFieldName": "allLeads", "options": {}},
+      "position": [4804, -341],
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1
+    },
+    {
+      "id": "summary",
+      "name": "Generate Summary",
+      "parameters": {
+        "jsCode": "const allLeads = $input.first().json.allLeads || [];\nconst totalLeads = allLeads.length;\nconst hotLeads = allLeads.filter(l => l.priority === 'HOT');\nconst warmLeads = allLeads.filter(l => l.priority === 'WARM');\nconst coldLeads = allLeads.filter(l => l.priority === 'COLD');\nconst avgScore = totalLeads > 0 ? Math.round(allLeads.reduce((sum, l) => sum + (l.score || 0), 0) / totalLeads) : 0;\nconst withEmail = allLeads.filter(l => l.primaryEmail).length;\nconst withPhone = allLeads.filter(l => l.primaryPhone).length;\nconst topLeads = hotLeads.sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 5).map(l => `- ${l.companyName} (${l.score}/100) - ${l.primaryEmail || 'No email'}`).join('\\n');\nreturn [{ json: { totalLeads, hotCount: hotLeads.length, warmCount: warmLeads.length, coldCount: coldLeads.length, avgScore, withEmail, withPhone, topLeads: topLeads || 'No HOT leads', executionDate: $now.toFormat('yyyy-MM-dd HH:mm') } }];"
+      },
+      "position": [5028, -341],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "send-summary-email",
+      "name": "Send email",
+      "parameters": {
+        "html": "=<h2>Lead Generation Summary</h2><p>Report: {{ $json.executionDate }}</p><h3>Overview</h3><ul><li>Total Leads: {{ $json.totalLeads }}</li><li>HOT: {{ $json.hotCount }}</li><li>WARM: {{ $json.warmCount }}</li><li>COLD: {{ $json.coldCount }}</li><li>Avg Score: {{ $json.avgScore }}/100</li><li>With Email: {{ $json.withEmail }}</li><li>With Phone: {{ $json.withPhone }}</li></ul><h3>Top HOT Leads</h3><pre>{{ $json.topLeads }}</pre>",
+        "options": {},
+        "subject": "=Lead Generation Complete - {{ $json.totalLeads }} Leads Found",
+        "toEmail": "={{ $('Lead Search Form').item.json['Your Email'] }}"
+      },
+      "position": [5252, -341],
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "_comment": "Configure your SMTP credentials here"
+    },
+    {
+      "id": "send-hot-email",
+      "name": "Send email1",
+      "parameters": {
+        "emailFormat": "text",
+        "options": {},
+        "subject": "=HOT LEAD: {{ $json.companyName }} (Score: {{ $json.score }})",
+        "text": "=HOT LEAD FOUND!\n\nCompany: {{ $json.companyName }}\nWebsite: {{ $json.website }}\nEmail: {{ $json.primaryEmail || 'Not found' }}\nPhone: {{ $json.primaryPhone || 'Not found' }}\nAddress: {{ $json.address || 'Not found' }}\nRating: {{ $json.rating || 'N/A' }} ({{ $json.reviewCount }} reviews)\nCategory: {{ $json.category || 'N/A' }}\n\nLinkedIn: {{ $json.linkedInUrl || 'Not found' }}\n\nAI ANALYSIS:\nScore: {{ $json.score }}/100\nPriority: {{ $json.priority }}\nIntent: {{ $json.intentSignal || 'N/A' }}\nReasoning: {{ $json.aiReasoning }}\n\nLead ID: {{ $json.leadId }}",
+        "toEmail": "={{ $('Lead Search Form').item.json['Your Email'] }}"
+      },
+      "position": [5028, -533],
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "_comment": "Configure your SMTP credentials here"
+    }
+  ],
+  "connections": {
+    "AI Lead Scoring": {"main": [[{"node": "Parse AI Response", "type": "main", "index": 0}]]},
+    "Aggregate All Leads": {"main": [[{"node": "Generate Summary", "type": "main", "index": 0}]]},
+    "Check Apify Status": {"main": [[{"node": "If", "type": "main", "index": 0}]]},
+    "Code in JavaScript": {"main": [[{"node": "Start Contact Scraper", "type": "main", "index": 0}]]},
+    "Filter HOT Leads": {"main": [[{"node": "Send email1", "type": "main", "index": 0}]]},
+    "Generate Summary": {"main": [[{"node": "Send email", "type": "main", "index": 0}]]},
+    "Get Contact Results": {"main": [[{"node": "Merge Scraped Contacts", "type": "main", "index": 0}]]},
+    "Get Maps Results": {"main": [[{"node": "Merge All Results", "type": "main", "index": 0}]]},
+    "Get Search Results": {"main": [[{"node": "Merge All Results", "type": "main", "index": 1}]]},
+    "If": {"main": [[{"node": "Get Contact Results", "type": "main", "index": 0}], [{"node": "Wait 10s", "type": "main", "index": 0}]]},
+    "Lead Search Form": {"main": [[{"node": "Set Search Variables", "type": "main", "index": 0}]]},
+    "Loop Back": {"main": [[{"node": "Process in Batches", "type": "main", "index": 0}]]},
+    "Merge All Results": {"main": [[{"node": "Normalize Lead Data", "type": "main", "index": 0}]]},
+    "Merge Scraped Contacts": {"main": [[{"node": "AI Lead Scoring", "type": "main", "index": 0}]]},
+    "No Operation, do nothing": {"main": [[{"node": "Check Apify Status", "type": "main", "index": 0}]]},
+    "Normalize Lead Data": {"main": [[{"node": "Remove Duplicates", "type": "main", "index": 0}]]},
+    "OpenAI GPT-4o": {"ai_languageModel": [[{"node": "AI Lead Scoring", "type": "ai_languageModel", "index": 0}]]},
+    "Parse AI Response": {"main": [[{"node": "Set Final Fields", "type": "main", "index": 0}]]},
+    "Process in Batches": {"main": [[{"node": "Filter HOT Leads", "type": "main", "index": 0}, {"node": "Aggregate All Leads", "type": "main", "index": 0}], [{"node": "Code in JavaScript", "type": "main", "index": 0}]]},
+    "Remove Duplicates": {"main": [[{"node": "Process in Batches", "type": "main", "index": 0}]]},
+    "Save to Google Sheets": {"main": [[{"node": "Loop Back", "type": "main", "index": 0}, {"node": "Filter HOT Leads", "type": "main", "index": 0}, {"node": "Aggregate All Leads", "type": "main", "index": 0}]]},
+    "Set Final Fields": {"main": [[{"node": "Save to Google Sheets", "type": "main", "index": 0}]]},
+    "Set Search Variables": {"main": [[{"node": "Start Google Maps Scraper", "type": "main", "index": 0}, {"node": "Start Google Search Scraper", "type": "main", "index": 0}]]},
+    "Start Contact Scraper": {"main": [[{"node": "No Operation, do nothing", "type": "main", "index": 0}]]},
+    "Start Google Maps Scraper": {"main": [[{"node": "Wait for Maps", "type": "main", "index": 0}]]},
+    "Start Google Search Scraper": {"main": [[{"node": "Wait for Search", "type": "main", "index": 0}]]},
+    "Wait 10s": {"main": [[{"node": "No Operation, do nothing", "type": "main", "index": 0}]]},
+    "Wait for Maps": {"main": [[{"node": "Get Maps Results", "type": "main", "index": 0}]]},
+    "Wait for Search": {"main": [[{"node": "Get Search Results", "type": "main", "index": 0}]]}
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": true
+  }
+}
